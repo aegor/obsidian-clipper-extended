@@ -1,3 +1,4 @@
+import { ExistingNoteMenu } from '../managers/existing-note-menu';
 import dayjs from 'dayjs';
 import { Template, Property, PromptVariable } from '../types/types';
 import { incrementStat, addHistoryEntry, getClipHistory } from '../utils/storage-utils';
@@ -39,6 +40,31 @@ let lastSelectedVault: string | null = null;
 const isSidePanel = window.location.pathname.includes('side-panel.html');
 const urlParams = new URLSearchParams(window.location.search);
 const isIframe = urlParams.get('context') === 'iframe';
+let fieldRefreshId = 0;
+const existingNoteMenu = new ExistingNoteMenu(prepareExistingNoteReplacement, async () => {
+	if (currentTabId !== undefined) await refreshFields(currentTabId);
+});
+document.body.classList.add('checking-existing-note');
+
+async function prepareExistingNoteReplacement(tabId: number, url: string): Promise<string> {
+	if (currentTabId !== tabId || (await getTabInfo(tabId)).url !== url) throw new Error('Страница изменилась. Откройте меню заново.');
+	memoizedExtractPageContent.clear();
+	memoizedCompileTemplate.clear();
+	if (!await refreshFields(tabId, { skipExistingCheck: true })) throw new Error('Не удалось подготовить новое содержимое. Исходная заметка сохранена.');
+	const interpretBtn = document.getElementById('interpret-btn') as HTMLButtonElement | null;
+	if (currentTemplate && generalSettings.interpreterEnabled && collectPromptVariables(currentTemplate).length > 0) {
+		if (!interpretBtn) throw new Error('Не удалось запустить обработку шаблона');
+		if (!interpretBtn.classList.contains('done')) {
+			if (!interpretBtn.classList.contains('processing')) interpretBtn.click();
+			await waitForInterpreter(interpretBtn);
+		}
+	}
+	if (currentTabId !== tabId || (await getTabInfo(tabId)).url !== url) throw new Error('Страница изменилась. Исходная заметка сохранена.');
+	const content = (document.getElementById('note-content-field') as HTMLTextAreaElement).value;
+	if (!content.trim()) throw new Error('Новое содержимое пустое. Исходная заметка сохранена.');
+	return await generateFrontmatter(getPropertiesFromDOM()) + content;
+}
+
 
 // Memoize compileTemplate with a short expiration and URL-sensitive key
 const memoizedCompileTemplate = memoizeWithExpiration(
@@ -263,6 +289,7 @@ function setupMessageListeners() {
 			return true;
 		} else if (request.action === "tabUrlChanged") {
 			if (request.tabId === currentTabId) {
+				existingNoteMenu.reset();
 				if (currentTabId !== undefined) {
 					refreshFields(currentTabId);
 				}
@@ -270,6 +297,7 @@ function setupMessageListeners() {
 		} else if (request.action === "activeTabChanged") {
 			// Only handle active tab changes if we're in side panel mode, not iframe mode
 			if (!isIframe) {
+				existingNoteMenu.reset();
 				currentTabId = request.tabId;
 				if (request.isRestrictedUrl) {
 					showError('pageCannotBeClipped');
@@ -309,13 +337,14 @@ document.addEventListener('DOMContentLoaded', async function() {
 		
 		currentTabId = response.tabId;
 		const tab = await getTabInfo(currentTabId);
+		const alreadySaved = /^https?:\/\//i.test(tab.url) && await existingNoteMenu.inspect(tab.url, currentTabId);
 		const currentBrowser = await detectBrowser();
 		const isMobile = currentBrowser === 'mobile-safari';
 
 		const openBehavior: Settings['openBehavior'] = isMobile && loadedSettings.openBehavior !== 'reader' ? 'popup' : loadedSettings.openBehavior;
 
 		// Check if we should open in an iframe, but only if the URL is valid
-		if (isValidUrl(tab.url) && !isBlankPage(tab.url) && openBehavior === 'embedded' && !isIframe && !isSidePanel) {
+		if (!alreadySaved && isValidUrl(tab.url) && !isBlankPage(tab.url) && openBehavior === 'embedded' && !isIframe && !isSidePanel) {
 			try {
 				const response = await browser.runtime.sendMessage({ action: "getActiveTabAndToggleIframe" }) as { success?: boolean; error?: string };
 				if (response && response.success) {
@@ -332,7 +361,7 @@ document.addEventListener('DOMContentLoaded', async function() {
 		}
 
 		// Check if we should open in reader mode
-		if (isValidUrl(tab.url) && !isBlankPage(tab.url) && openBehavior === 'reader' && !isIframe && !isSidePanel) {
+		if (!alreadySaved && isValidUrl(tab.url) && !isBlankPage(tab.url) && openBehavior === 'reader' && !isIframe && !isSidePanel) {
 			try {
 				const response = await browser.runtime.sendMessage({
 					action: "toggleReaderMode",
@@ -615,6 +644,7 @@ async function initializeUI() {
 }
 
 function showError(messageKey: string): void {
+	document.body.classList.remove('checking-existing-note');
 	const errorMessage = document.querySelector('.error-message') as HTMLElement;
 	const clipper = document.querySelector('.clipper') as HTMLElement;
 
@@ -662,27 +692,35 @@ async function waitForInterpreter(interpretBtn: HTMLButtonElement): Promise<void
 	});
 }
 
-async function refreshFields(tabId: number, { checkTemplateTriggers = true, rebuildSkeleton = true }: { checkTemplateTriggers?: boolean; rebuildSkeleton?: boolean } = {}) {
+async function refreshFields(tabId: number, { checkTemplateTriggers = true, rebuildSkeleton = true, skipExistingCheck = false }: { checkTemplateTriggers?: boolean; rebuildSkeleton?: boolean; skipExistingCheck?: boolean } = {}): Promise<boolean> {
+	const refreshId = ++fieldRefreshId;
 	if (templates.length === 0) {
 		console.warn('No templates available');
 		showError('noTemplates');
-		return;
+		return false;
 	}
 
 	try {
 		const tab = await getTabInfo(tabId);
 		if (!tab.url || isBlankPage(tab.url)) {
+			existingNoteMenu.reset();
 			showError('pageCannotBeClipped');
-			return;
+			return false;
 		}
 		if (!isValidUrl(tab.url)) {
+			existingNoteMenu.reset();
 			showError('onlyHttpSupported');
-			return;
+			return false;
 		}
 		if (isRestrictedUrl(tab.url)) {
+			existingNoteMenu.reset();
 			showError('pageCannotBeClipped');
-			return;
+			return false;
 		}
+
+		if (!skipExistingCheck && await existingNoteMenu.inspect(tab.url, tabId)) return false;
+		if (refreshId !== fieldRefreshId || currentTabId !== tabId) return false;
+		clearError();
 
 		// Start content extraction (don't await yet)
 		const extractionPromise = memoizedExtractPageContent(tabId);
@@ -708,6 +746,7 @@ async function refreshFields(tabId: number, { checkTemplateTriggers = true, rebu
 		}
 
 		const extractedData = await extractionPromise;
+		if (refreshId !== fieldRefreshId || currentTabId !== tabId) return false;
 		if (extractedData) {
 			const currentUrl = tab.url;
 
@@ -748,10 +787,12 @@ async function refreshFields(tabId: number, { checkTemplateTriggers = true, rebu
 		} else {
 			throw new Error('Unable to extract page content.');
 		}
+		return refreshId === fieldRefreshId && currentTabId === tabId;
 	} catch (error) {
 		console.error('Error refreshing fields:', error);
 		const errorMessage = error instanceof Error ? error.message : 'An unknown error occurred';
 		showError(errorMessage);
+		return false;
 	}
 }
 
@@ -1321,7 +1362,11 @@ function determineMainAction() {
 }
 
 async function handleClipObsidian(): Promise<void> {
-	if (!currentTemplate) return;
+	if (existingNoteMenu.active || !currentTemplate) return;
+	if (currentTabId !== undefined) {
+		const tab = await getTabInfo(currentTabId);
+		if (await existingNoteMenu.inspect(tab.url, currentTabId)) return;
+	}
 
 	const vaultDropdown = document.getElementById('vault-select') as HTMLSelectElement;
 	const noteContentField = document.getElementById('note-content-field') as HTMLTextAreaElement;

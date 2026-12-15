@@ -1,3 +1,4 @@
+import { initializeLocalUrlSettings } from './local-url-settings';
 import { handleDragStart, handleDragOver, handleDrop, handleDragEnd } from '../utils/drag-and-drop';
 import { initializeIcons } from '../icons/icons';
 import { getCommands } from '../utils/hotkeys';
@@ -169,6 +170,7 @@ async function initializeVersionDisplay(): Promise<void> {
 }
 
 export function initializeGeneralSettings(): void {
+	void initializeLocalUrlSettings();
 	loadSettings().then(async () => {
 		await setupLanguageAndDirection();
 

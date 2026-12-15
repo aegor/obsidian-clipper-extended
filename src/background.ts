@@ -1,3 +1,5 @@
+import { initializeLocalNoteBridge } from './utils/local-note-client';
+import { initializeLocalUrlStatus } from './utils/local-url-status';
 import browser from 'webextension-polyfill';
 import { detectBrowser } from './utils/browser-detection';
 import { openObsidianUrl } from './utils/obsidian-url';
@@ -1164,3 +1166,8 @@ browser.storage.onChanged.addListener((changes, area) => {
 initialize().catch(error => {
 	console.error('Failed to initialize background script:', error);
 });
+
+// Register synchronously so MV3 can wake the worker for navigation events.
+initializeLocalUrlStatus();
+
+initializeLocalNoteBridge();

@@ -44,6 +44,20 @@
 						<div class="settings-section-header">
 							<h2 data-i18n="generalSettings">General settings</h2>
 						</div>
+						<div class="setting-group">
+							<h3>Проверка URL в Obsidian</h3>
+							<div class="setting-item">
+								<div class="setting-item-info">
+									<label for="local-url-index-port">Порт Local URL Index</label>
+									<div class="setting-item-description">Укажите порт плагина Obsidian. Синяя иконка — нет результата проверки, зелёная — страницы нет в заметках, красная — страница уже есть.</div>
+								</div>
+								<div class="setting-item-control">
+									<input id="local-url-index-port" type="number" min="1" max="65535" step="1" required>
+									<button id="save-local-url-index-port" type="button">Сохранить порт</button>
+								</div>
+							</div>
+							<p id="local-url-index-status" role="status" aria-live="polite"></p>
+						</div>
 						<form id="general-settings-form">
 							<div class="setting-group">
 								<div class="setting-items">

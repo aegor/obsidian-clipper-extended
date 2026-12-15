@@ -403,3 +403,26 @@
 		}
 	}
 }
+
+// A saved page replaces the entire clipping UI.
+.has-existing-note, .checking-existing-note {
+  #popup-header, .clipper, .error-message, .variables-panel { display: none !important; }
+}
+#existing-note-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  overflow-y: auto;
+  strong { font-weight: 700; }
+  button, select { width: 100%; }
+  label { display: flex; flex-direction: column; gap: 8px; }
+  p { margin: 0; overflow-wrap: anywhere; }
+  .existing-note-confirm { display: flex; flex-direction: column; gap: 8px; }
+  [hidden], &[hidden] { display: none !important; }
+}
+
+.checking-existing-note::before {
+  content: 'Проверка заметки…';
+  padding: 20px;
+}
